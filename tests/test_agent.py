@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import change, query
 
-from app import agent, approvals, checks, config, db, planner
+from app import agent, approvals, checks, config, db, planner, rules
 from app.toolbox import CLAIMS_IT_IS_DONE, Toolbox
 
 
@@ -297,6 +297,27 @@ def test_what_the_owner_approved_cannot_be_changed(store, model):
     checks.ask("Make it 400.", 39)
     assert query("SELECT status, quantity FROM purchase_orders WHERE id = ?", order["id"])[0]["status"] == "approved"
     assert query("SELECT * FROM purchase_orders WHERE status = 'pending' AND product_id = 39") == []
+
+
+def test_in_a_conversation_it_knows_what_was_already_approved_and_turned_down(store, model):
+    checks.check()
+    change('UPDATE checks SET conversation = \'[{"role": "system", "content": ""}]\'')
+    first, second = query("SELECT * FROM purchase_orders WHERE status = 'pending' ORDER BY id LIMIT 2")
+    with db.writing() as conn:
+        approvals.decide_order(conn, first["id"], True)
+        approvals.decide_order(conn, second["id"], False)
+    model.plan = lambda messages: "Look at the rest."
+    checks.ask("What should I look at first?", None)
+    told = model.requests[-1]["messages"][-1]["content"]
+    names = {p["id"]: p["name"] for p in query("SELECT id, name FROM products")}
+    counted = query(
+        "SELECT quantity * unit_cost_cents AS cents FROM purchase_orders WHERE status = 'pending' OR id = ?",
+        first["id"],
+    )
+    left = config.BUYING_LIMIT_CENTS - sum(o["cents"] for o in counted)
+    assert f"Once all of these are approved, {rules.money(left)} of the limit is still left" in told
+    assert f"{names[first['product_id']]}: the owner approved an order" in told
+    assert f"{names[second['product_id']]}: the owner turned down an order" in told
 
 
 def test_a_reason_for_rejecting_is_remembered_the_next_morning(store, model):

@@ -128,7 +128,9 @@ def ask(text: str, product_id: int | None) -> None:
                JOIN products p ON p.id = o.product_id WHERE o.status = 'pending'"""
         ).fetchall()
         settled = _settled(conn, view.today, 0, include_rejected=False)
-        toolbox = Toolbox(view, _notes(conn), db.spent_today(conn), settled, {o["sku"]: o["cents"] for o in orders})
+        decided = _settled(conn, view.today, SNOOZE_DAYS, include_rejected=True)
+        spent = db.spent_today(conn)
+        toolbox = Toolbox(view, _notes(conn), spent, settled, {o["sku"]: o["cents"] for o in orders})
     conversation = json.loads(last["conversation"] or "[]")
     about = next((a for a in view.assessments if a.product_id == product_id), None)
     _watch(Step("owner", text, product_id=product_id))
@@ -136,9 +138,14 @@ def ask(text: str, product_id: int | None) -> None:
     request = f"The owner writes about {about.name} ({about.sku}): {text}" if about else f"The owner writes: {text}"
     # Facts it needs to answer truthfully, because things may have changed since it last looked.
     suggested = ", ".join(f"{o['quantity']} × {o['name']} for {rules.money(o['cents'])}" for o in orders) or "none"
-    request += f"\n\n(Where things stand: {rules.money(toolbox.left_to_spend())} of today's limit is not used yet. "
-    request += f"Orders waiting for the owner: {suggested}."
-    request += "".join(f" {sku}: {why}." for sku, why in settled.items()) + ")"
+    # Every sum is spelled out, because a small model subtracts the waiting orders a second time.
+    waiting = sum(o["cents"] for o in orders)
+    request += f"\n\n(Where things stand: today's limit is {rules.money(config.BUYING_LIMIT_CENTS)}."
+    request += f" Orders approved today: {rules.money(spent)}."
+    request += f" Orders waiting for the owner: {suggested}, {rules.money(waiting)} in total."
+    request += f" Once all of these are approved, {rules.money(toolbox.left_to_spend())} of the limit is still left."
+    request += "".join(f" {toolbox.products[sku].name}: {why}." for sku, why in decided.items())
+    request += " Do not bring up again what was turned down, unless the owner asks about it.)"
     toolbox.background = " ".join([m["content"] for m in conversation if m["role"] == "tool"] + [request])
     result, problem = _let_agent_decide(toolbox, conversation, request)
     reply = (
