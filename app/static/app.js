@@ -1,5 +1,6 @@
 // The dashboard: loads the store, shows what is waiting, and follows a check while it runs.
 
+import { agentPage, stepList } from './agent.js';
 import { orderForm, productDetail } from './detail.js';
 import { api, day, dollars, h, longDay, money, number, plural, shortDay } from './dom.js';
 
@@ -14,7 +15,7 @@ let wanted = 0; // guards against a slow answer overwriting a newer one
 
 // --- Pages ----------------------------------------------------------------------------------------
 
-const pages = { approvals: showApprovals, products: showProducts, history: showHistory };
+const pages = { approvals: showApprovals, agent: showAgent, products: showProducts, history: showHistory };
 const page = () => (location.hash.slice(1) in pages ? location.hash.slice(1) : 'approvals');
 
 async function refresh() {
@@ -67,19 +68,22 @@ function keepInView(list) {
 function briefing() {
   const { check, numbers, orders, price_changes: prices } = store;
   const waiting = orders.length + prices.length;
-  const writer = check.decided_by === 'claude' ? 'Claude' : 'the built-in rules';
+  const error = `The forecast has been off by ${Math.round(check.accuracy.model * 100)}% lately.`;
+  const writer = check.decided_by === 'agent'
+    ? ['Written by your agent after ', h('a', { href: '#agent' }, plural(check.steps, 'step')), `. ${error}`]
+    : [`Written by the built-in rules, because ${check.note}. ${error}`];
   const figures = [
     [number(waiting), 'waiting for you'],
     [number(numbers.runs_out_within_a_week), 'run out within a week'],
     [number(numbers.undercut), 'cheaper at a competitor'],
-    [`${Math.round(check.accuracy.model * 100)}%`, 'typical forecast error', `Measured by hiding the last two weeks and predicting them. Simply repeating the two weeks before would have missed by ${Math.round(check.accuracy.naive * 100)}%.`],
+    [dollars(store.limit.left_cents), `left of today’s ${dollars(store.limit.total_cents)} limit`, 'After everything approved today and everything waiting for you.'],
   ];
   return [
     h(
       'div',
       {},
       h('p', { class: 'summary' }, check.summary),
-      h('p', { class: 'byline' }, `Written by ${writer} after checking ${number(check.products_checked)} products.`),
+      h('p', { class: 'byline' }, writer),
       overnight(),
     ),
     h('dl', { class: 'figures' }, figures.map(([value, label, title]) => h('div', { title }, h('dt', {}, label), h('dd', {}, value)))),
@@ -161,7 +165,7 @@ async function openDetail(detail) {
   const ticket = (wanted += 1);
   detail.classList.add('loading');
   const paper = papers().find((item) => item.product_id === selected);
-  const body = await productDetail(selected, { paper, check: store.check, onDecided: decided });
+  const body = await productDetail(selected, { paper, check: store.check, onDecided: decided, talk });
   if (ticket !== wanted) return;
   const back = h('button', { class: 'back', type: 'button', onclick: () => document.body.classList.remove('reading') }, '← All suggestions');
   detail.replaceChildren(back, body);
@@ -260,7 +264,7 @@ function productRow(p) {
 
 async function openSheet(productId) {
   const paper = papers().find((item) => item.product_id === productId);
-  const body = await productDetail(productId, { paper, check: store.check, onDecided: decided });
+  const body = await productDetail(productId, { paper, check: store.check, onDecided: decided, talk });
   showSheet(body, 'wide');
 }
 
@@ -269,6 +273,29 @@ function showSheet(body, size) {
   sheet.replaceChildren(h('button', { class: 'close', type: 'button', onclick: () => sheet.close() }, 'Close'), body);
   sheet.showModal();
   sheet.scrollTop = 0;
+}
+
+// --- Agent ----------------------------------------------------------------------------------------
+
+async function showAgent() {
+  const body = await agentPage({ store, talk });
+  if (page() === 'agent') main.replaceChildren(body);
+}
+
+/** Send the agent a message, then watch it think. Its answer lands where the question was asked. */
+async function talk(text, productId) {
+  if (sheet.open) sheet.close();
+  if (productId && page() !== 'approvals') {
+    selected = productId;
+    location.hash = '#approvals';
+  }
+  try {
+    await api('agent/messages', 'POST', { text, product_id: productId });
+  } catch (problem) {
+    toast(problem.message);
+    return;
+  }
+  safely(follow);
 }
 
 // --- History --------------------------------------------------------------------------------------
@@ -349,6 +376,7 @@ function openOrder(order) {
 // --- Running a check ------------------------------------------------------------------------------
 
 let following = false;
+let live = null; // the list of steps on screen while the agent works
 
 async function run(path) {
   try {
@@ -363,14 +391,19 @@ async function run(path) {
 async function follow() {
   if (following) return;
   following = true;
+  live = null;
+  let seen = 0;
   try {
     let progress;
     do {
-      progress = await api('progress');
-      showProgress(progress);
+      progress = await api(`progress?after=${seen}`);
+      seen += progress.steps.length;
+      if (progress.steps.length) showLive(progress.steps);
+      showProgress({ ...progress, count: seen });
       if (progress.running) await new Promise((done) => setTimeout(done, 400));
     } while (progress.running);
     following = false;
+    live = null;
     if (progress.error) toast(progress.error);
     await refresh();
   } finally {
@@ -378,12 +411,29 @@ async function follow() {
   }
 }
 
-function showProgress({ running, stage, done, total }) {
+/** While the agent works, its steps take the place of the detail. */
+function showLive(steps) {
+  const place = main.querySelector('.detail, .agent-page .panel') ?? (store.check ? null : firstRun());
+  if (!place) return;
+  if (!live || !live.list.isConnected) {
+    live = stepList();
+    place.replaceChildren(h('div', { class: 'live' }, h('h2', {}, 'Your agent is at work'), h('p', { class: 'byline' }, 'It decides for itself what to look at next. Open a step to see what it found.'), live.list));
+    document.body.classList.add('reading');
+  }
+  live.add(steps);
+  const box = live.list;
+  box.scrollTop = box.scrollHeight;
+}
+
+/** The very first check: there is nothing else to show yet, so the agent gets the whole page. */
+function firstRun() {
+  if (!main.querySelector('.panel')) main.replaceChildren(h('section', { class: 'panel' }));
+  return main.querySelector('.panel');
+}
+
+function showProgress({ running, stage, count }) {
   $('progress').hidden = !running;
-  $('stage').textContent = running ? `${stage}${total && done ? `: ${done} of ${total} decided` : ''}` : '';
-  const bar = $('bar');
-  if (total && done) bar.value = done / total;
-  else bar.removeAttribute('value');
+  $('stage').textContent = running ? `${stage}${count ? `, step ${count}` : ''}` : '';
   for (const id of ['next-day', 'run-check', 'start-over']) $(id).disabled = running;
 }
 

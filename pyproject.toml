@@ -4,11 +4,11 @@ version = "1.0.0"
 description = "Watches stock and competitor prices, forecasts demand, and drafts purchase orders for a human to approve."
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic",
     "azure-identity",
     "azure-storage-blob",
     "fastapi",
     "numpy",
+    "openai",
     "uvicorn",
 ]
 

@@ -13,8 +13,8 @@ param location string = resourceGroup().location
 param image string = ''
 
 @secure()
-@description('Optional. Without it the built-in rules make the decisions.')
-param anthropicApiKey string = ''
+@description('Optional: the key of the AI service. Without it the built-in rules make the decisions.')
+param agentApiKey string = ''
 
 var suffix = uniqueString(resourceGroup().id)
 var blobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
@@ -93,7 +93,7 @@ resource app 'Microsoft.App/containerApps@2026-07-01' = if (!empty(image)) {
         targetPort: 8000
       }
       registries: [{ server: registry.properties.loginServer, identity: identity.id }]
-      secrets: empty(anthropicApiKey) ? [] : [{ name: 'anthropic-api-key', value: anthropicApiKey }]
+      secrets: empty(agentApiKey) ? [] : [{ name: 'agent-api-key', value: agentApiKey }]
     }
     template: {
       containers: [
@@ -106,7 +106,7 @@ resource app 'Microsoft.App/containerApps@2026-07-01' = if (!empty(image)) {
               { name: 'STORAGE_ACCOUNT_URL', value: storage.properties.primaryEndpoints.blob }
               { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }
             ],
-            empty(anthropicApiKey) ? [] : [{ name: 'ANTHROPIC_API_KEY', secretRef: 'anthropic-api-key' }]
+            empty(agentApiKey) ? [] : [{ name: 'AGENT_API_KEY', secretRef: 'agent-api-key' }]
           )
         }
       ]

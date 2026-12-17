@@ -49,11 +49,13 @@ export function addDays(iso, count) {
 
 export const plural = (count, noun) => `${number(count)} ${noun}${count === 1 ? '' : 's'}`;
 
-export async function api(path, method = 'GET') {
-  const response = await fetch(`/api/${path}`, { method });
+export async function api(path, method = 'GET', body = null) {
+  const options = body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method };
+  const response = await fetch(`/api/${path}`, options);
   if (!response.ok) {
     const { detail } = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(detail ?? 'Something went wrong. Please try again.'), { status: response.status });
+    const message = typeof detail === 'string' ? detail : 'Something went wrong. Please try again.';
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response.status === 204 || response.status === 202 ? null : response.json();
 }

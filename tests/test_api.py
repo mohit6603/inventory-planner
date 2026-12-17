@@ -59,6 +59,30 @@ def test_odd_requests_get_clear_answers(client):
     assert client.get("/api/orders/1/approve").status_code == 405  # a link or a prefetch cannot approve anything
 
 
+def test_the_agent_page_and_its_conversation(client, model):
+    assert client.get("/api/agent").json() == {"steps": [], "notes": []}
+    refused = client.post("/api/agent/messages", json={"text": "Hello"})
+    assert refused.status_code == 409 and "did not do this check" in refused.json()["detail"]
+    assert client.post("/api/agent/messages", json={"text": ""}).status_code == 422
+    assert client.post("/api/agent/messages", json={"text": "x" * 501}).status_code == 422
+
+
+def test_rejecting_with_a_reason_leaves_a_note_that_can_be_forgotten(client):
+    order = client.get("/api/dashboard").json()["orders"][0]
+    assert client.post(f"/api/orders/{order['id']}/reject", json={"reason": "too much"}).status_code == 204
+    note = client.get("/api/agent").json()["notes"][0]
+    assert note["source"] == "owner" and "too much" in note["text"]
+    assert client.delete(f"/api/notes/{note['id']}").status_code == 204
+    assert client.get("/api/agent").json()["notes"] == []
+
+
+def test_the_key_and_the_whole_conversation_stay_on_the_server(client, monkeypatch):
+    monkeypatch.setattr(config, "AGENT_API_KEY", "very-secret")
+    for path in ("dashboard", "agent", "progress", "products/39", "history"):
+        text = client.get(f"/api/{path}").text
+        assert "very-secret" not in text and "conversation" not in text
+
+
 def test_the_buttons_that_run_things(client):
     today = client.get("/api/dashboard").json()["today"]
     assert client.post("/api/next-day").status_code == 202

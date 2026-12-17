@@ -11,13 +11,13 @@ from pathlib import Path
 
 import numpy as np
 
-from app import approvals, checks, claude, config, db, planner, simulator
+from app import approvals, checks, config, db, planner, simulator
 
 STORES = range(500, 510)
 START = date(2027, 1, 4)
 DAYS = 60
 
-claude.is_connected = lambda: False  # measure the arithmetic, without calling the API
+config.AGENT_API_KEY = ""  # measure the arithmetic and the built-in rules, without an AI model
 
 
 def forecast_error() -> None:

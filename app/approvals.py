@@ -11,11 +11,12 @@ class AlreadyHandled(Exception):
     """Someone else got there first, or a newer check replaced the suggestion."""
 
 
-def decide_order(conn: sqlite3.Connection, order_id: int, approve: bool) -> None:
+def decide_order(conn: sqlite3.Connection, order_id: int, approve: bool, reason: str = "") -> None:
     order = _pending(conn, "purchase_orders", order_id)
     today = db.today(conn)
     if not approve:
         _close(conn, "purchase_orders", order_id, "rejected")
+        _remember(conn, order, f"an order of {order['quantity']}", reason)
         return
     supplier = conn.execute("SELECT * FROM suppliers WHERE id = ?", (order["supplier_id"],)).fetchone()
     arrives = today + timedelta(days=supplier["lead_days"])
@@ -31,10 +32,11 @@ def decide_order(conn: sqlite3.Connection, order_id: int, approve: bool) -> None
     )
 
 
-def decide_price(conn: sqlite3.Connection, change_id: int, approve: bool) -> None:
+def decide_price(conn: sqlite3.Connection, change_id: int, approve: bool, reason: str = "") -> None:
     change = _pending(conn, "price_changes", change_id)
     if not approve:
         _close(conn, "price_changes", change_id, "rejected")
+        _remember(conn, change, f"a price of ${change['new_price_cents'] / 100:.2f}", reason)
         return
     _close(conn, "price_changes", change_id, "approved")
     _set_price(conn, change["product_id"], change["new_price_cents"])
@@ -66,6 +68,13 @@ def end_finished_price_matches(conn: sqlite3.Connection) -> None:
         )
         text = f"{product['name']} back to ${product['regular_price_cents'] / 100:.2f}: nobody is cheaper any more."
         db.log(conn, today, "price_restored", text, product["id"])
+
+
+def _remember(conn, row: sqlite3.Row, what: str, reason: str) -> None:
+    """The owner's reason becomes one of the agent's notes."""
+    if reason := reason.strip():
+        name = _product(conn, row)["name"]
+        db.add_note(conn, "owner", f"Turned down {what} for {name}: {reason}", row["product_id"])
 
 
 def _pending(conn, table: str, row_id: int) -> sqlite3.Row:

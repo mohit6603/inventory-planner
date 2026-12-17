@@ -1,8 +1,7 @@
 """Works out what each product needs: will it run out, is a competitor cheaper, and what is each option worth.
 
-Everything here is arithmetic on the store's own data. The options it produces are the only things that can
-end up in front of a person: whoever makes the decision (Claude or the built-in rules) picks one of them, and
-cannot change the quantity or the price.
+Everything here is arithmetic on the store's own data. The agent uses it through the tools in toolbox.py, to see
+where the store stands and to test its own ideas. The built-in rules use the recommendations as they are.
 """
 
 import math
@@ -30,6 +29,7 @@ class Order:
     worth_cents: int  # profit lost by not ordering, up to two weeks after the delivery
     days_empty: int  # days with nothing to sell before the delivery lands, even if ordered today
     left_at_delivery: int  # stock expected to remain when it lands
+    waiting_cents: int = 0  # profit lost by ordering tomorrow instead of today
 
 
 @dataclass
@@ -90,6 +90,7 @@ class Assessment:
     order: Order | None = None
     price_match: PriceMatch | None = None
     order_snoozed: bool = False
+    order_due_in: int | None = None  # days until stock is low enough to order; None when that is far away
     daily: dict = field(default_factory=dict)  # day-by-day numbers for the charts
 
     @property
@@ -116,6 +117,18 @@ class StoreView:
     today: date
     assessments: list[Assessment]
     accuracy: forecast.Accuracy
+    outlooks: dict[int, "Outlook"]  # by product id
+    history: dict[int, "History"]
+
+
+@dataclass
+class History:
+    """What really happened to one product, for anyone who wants to look back."""
+
+    days: list[str]
+    units: np.ndarray
+    known: np.ndarray  # False on days it sold out
+    price_changes: list[str]  # "Thu 10 Dec: Dealhopper went from $28.99 to $23.99"
 
 
 def assess(conn: sqlite3.Connection) -> StoreView:
@@ -148,7 +161,7 @@ def assess(conn: sqlite3.Connection) -> StoreView:
     deliveries = _open_orders(conn)
     snoozed = _recent_rejections(conn, today)
 
-    results = []
+    results, outlooks, history = [], {}, {}
     for i, product in enumerate(products):
         outlook = Outlook(
             demand=prediction.expected[i, HISTORY_DAYS:],
@@ -164,8 +177,12 @@ def assess(conn: sqlite3.Connection) -> StoreView:
         if a.competitors and a.price_cents > min(a.competitors.values()) * (1 + UNDERCUT_GAP):
             a.undercut = _measure_undercut(a, today, known[i, past], units[i, past], normal[i], undercut[i, past])
             _work_out_price_match(a, outlook, snoozed)
+        a.order_due_in = _days_until_low(a, outlook)
         results.append(a)
-    return StoreView(today, results, accuracy)
+        outlooks[a.product_id] = outlook
+        changes = _price_changes(days, our_price[i], rivals[i])
+        history[a.product_id] = History(list(column)[:HISTORY_DAYS], units[i, past], known[i, past], changes)
+    return StoreView(today, results, accuracy, outlooks, history)
 
 
 @dataclass
@@ -184,6 +201,14 @@ class Outlook:
     def needed_for(self, days: int) -> int:
         """Units that get us through this many days in about 95% of cases."""
         return math.ceil(self.demand[:days].sum() + SERVICE_Z * self.spread(days))
+
+    def demand_at(self, a: Assessment, price_cents: int) -> np.ndarray:
+        """Expected sales at another price. Closing the gap to the cheapest competitor wins shoppers back."""
+        if not a.competitors:
+            return self.demand
+        cheapest = min(a.competitors.values())
+        gap_now, gap_then = (max(price / cheapest - 1, 0) for price in (a.price_cents, price_cents))
+        return self.demand * np.exp(self.sensitivity * (gap_now - gap_then))
 
 
 def _describe(product: sqlite3.Row, today: date, outlook: Outlook, rivals_today: np.ndarray) -> Assessment:
@@ -225,26 +250,40 @@ def _describe(product: sqlite3.Row, today: date, outlook: Outlook, rivals_today:
     )
 
 
-def _work_out_order(a: Assessment, today: date, outlook: Outlook, snoozed: set) -> None:
+def order_for(a: Assessment, outlook: "Outlook", today: date, quantity: int) -> tuple[Order, list[int]]:
+    """What ordering this many today would cost and bring, and the stock level it leads to."""
+    with_order = {**outlook.arrivals, a.lead_days: outlook.arrivals.get(a.lead_days, 0) + quantity}
+    tomorrow = {**outlook.arrivals, a.lead_days + 1: outlook.arrivals.get(a.lead_days + 1, 0) + quantity}
+    demand = outlook.demand[: a.lead_days + COVER_DAYS]
+    sold_without, _ = run_down(demand, a.stock, outlook.arrivals)
+    sold_with, closing = run_down(demand, a.stock, with_order)
+    sold_tomorrow, _ = run_down(demand, a.stock, tomorrow)
+    order = Order(
+        quantity=quantity,
+        packs=quantity // a.pack_size,
+        total_cents=quantity * a.cost_cents,
+        arrives=_day(today, a.lead_days),
+        worth_cents=round((sold_with.sum() - sold_without.sum()) * (a.price_cents - a.cost_cents)),
+        days_empty=int((closing[: a.lead_days] <= 0).sum()),
+        left_at_delivery=round(closing[a.lead_days - 1]),
+        waiting_cents=round((sold_with.sum() - sold_tomorrow.sum()) * (a.price_cents - a.cost_cents)),
+    )
+    return order, _rounded(closing)
+
+
+def _work_out_order(a: Assessment, today: date, outlook: "Outlook", snoozed: set) -> None:
     """Option 1: order enough to last until two weeks after the delivery, in full packs."""
     packs = math.ceil((a.stock_target - a.stock - a.on_order) / a.pack_size)
-    quantity = packs * a.pack_size
-    with_order = {**outlook.arrivals, a.lead_days: outlook.arrivals.get(a.lead_days, 0) + quantity}
-    span = a.lead_days + COVER_DAYS
-    sold_without, _ = run_down(outlook.demand[:span], a.stock, outlook.arrivals)
-    sold_with, closing = run_down(outlook.demand[:span], a.stock, with_order)
-    a.daily["stock_with_order"] = _rounded(closing)
+    order, a.daily["stock_with_order"] = order_for(a, outlook, today, packs * a.pack_size)
     a.order_snoozed = (a.product_id, "order") in snoozed
     if not a.order_snoozed:
-        a.order = Order(
-            quantity=quantity,
-            packs=packs,
-            total_cents=quantity * a.cost_cents,
-            arrives=_day(today, a.lead_days),
-            worth_cents=round((sold_with.sum() - sold_without.sum()) * (a.price_cents - a.cost_cents)),
-            days_empty=int((closing[: a.lead_days] <= 0).sum()),
-            left_at_delivery=round(closing[a.lead_days - 1]),
-        )
+        a.order = order
+
+
+def _days_until_low(a: Assessment, outlook: "Outlook") -> int | None:
+    left = a.stock + a.on_order - np.cumsum(outlook.demand[:COVER_DAYS])
+    low = np.flatnonzero(left <= a.reorder_point)
+    return 0 if a.is_low else int(low[0]) + 1 if len(low) else None
 
 
 def _measure_undercut(a: Assessment, today: date, known, units, normal, undercut_days) -> Undercut:
@@ -276,21 +315,24 @@ def _work_out_price_match(a: Assessment, outlook: Outlook, snoozed: set) -> None
         cut.why_not_match = "margin"
         return
 
-    two_weeks = outlook.demand[:COVER_DAYS]  # what we expect to sell at today's price
-    won_back = two_weeks * np.exp(outlook.sensitivity * (gap_now - gap_then))
-    held, _ = run_down(two_weeks, a.stock, outlook.arrivals)  # neither price can sell more than there is
-    matched, _ = run_down(won_back, a.stock, outlook.arrivals)
-    a.price_match = PriceMatch(
-        price_cents=new_price,
-        competitor=cut.competitor,
-        profit_if_matched_cents=round(matched.sum() * (new_price - a.cost_cents)),
-        profit_if_held_cents=round(held.sum() * (a.price_cents - a.cost_cents)),
-    )
+    a.price_match = price_for(a, outlook, new_price)
     if a.price_match.gain_cents <= 0:
         cut.why_not_match = "profit"
     elif (a.product_id, "price") in snoozed:
         cut.why_not_match = "snoozed"
         a.price_match = None
+
+
+def price_for(a: Assessment, outlook: "Outlook", price_cents: int) -> PriceMatch:
+    """What two weeks at this price would earn, next to keeping today's price."""
+    held, _ = run_down(outlook.demand[:COVER_DAYS], a.stock, outlook.arrivals)  # neither can sell more than there is
+    matched, _ = run_down(outlook.demand_at(a, price_cents)[:COVER_DAYS], a.stock, outlook.arrivals)
+    return PriceMatch(
+        price_cents=price_cents,
+        competitor=min(a.competitors, key=a.competitors.get),
+        profit_if_matched_cents=round(matched.sum() * (price_cents - a.cost_cents)),
+        profit_if_held_cents=round(held.sum() * (a.price_cents - a.cost_cents)),
+    )
 
 
 def lowest_allowed_price(cost_cents: int) -> int:
@@ -339,6 +381,18 @@ def _load_competitor_prices(conn, row_of, column) -> np.ndarray:
         start = column[max(row["day"], first_day)]
         prices[row_of[row["product_id"]], start:, COMPETITORS.index(row["competitor"])] = row["price_cents"]
     return prices
+
+
+def _price_changes(days: list[date], ours: np.ndarray, rivals: np.ndarray) -> list[str]:
+    changes = []
+    for i in range(1, HISTORY_DAYS + 1):
+        for who, prices in (("You", ours), *zip(COMPETITORS, rivals.T, strict=True)):
+            if prices[i] != prices[i - 1] and np.isfinite(prices[i - 1]):
+                before, after = prices[i - 1] / 100, prices[i] / 100
+                changes.append(
+                    f"{days[i]:%a} {days[i].day} {days[i]:%b}: {who} went from ${before:.2f} to ${after:.2f}"
+                )
+    return changes
 
 
 def _open_orders(conn) -> dict[int, dict[date, int]]:

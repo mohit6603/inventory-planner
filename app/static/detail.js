@@ -1,5 +1,6 @@
 // One product in depth: the case for the decision on the left, the paper to sign on the right.
 
+import { stepList, talkBox } from './agent.js';
 import { lineChart } from './charts.js';
 import { addDays, api, day, dollars, h, longDay, money, number, plural } from './dom.js';
 
@@ -8,8 +9,9 @@ const STOCK_HISTORY = 14;
 /**
  * paper: the order form or price tag waiting for this product, if any
  * onDecided: called after a person approved or rejected it
+ * talk: sends the agent a message about this product
  */
-export async function productDetail(productId, { paper, check, onDecided }) {
+export async function productDetail(productId, { paper, check, onDecided, talk }) {
   const product = await api(`products/${productId}`);
   const { facts } = product;
   const [first, ...more] = charts(product, check.day);
@@ -35,18 +37,38 @@ export async function productDetail(productId, { paper, check, onDecided }) {
       paper && h('aside', { class: 'sign' }, signable(paper, onDecided)),
       paper && first,
     ),
+    product.steps.length > 0 && howItGotHere(product),
+    check.can_talk && product.decided_by === 'agent' && h(
+      'section',
+      { class: 'ask' },
+      h('h3', {}, 'Ask the agent'),
+      talkBox({ about: `Ask or tell the agent something about ${product.name}`, ideas: questions(product), send: (text) => talk(text, product.id) }),
+    ),
     h('div', { class: 'charts' }, paper ? more : [first, ...more]),
     workings(product, facts),
   );
 }
 
 function decidedBy(product, check) {
-  const names = { do_nothing: 'doing nothing', lower_price: 'a lower price', reorder: 'an order' };
-  if (product.decided_by === 'claude') {
-    const differs = product.action !== product.rules_action;
-    return `Decided by Claude.${differs ? ` The built-in rules would have suggested ${names[product.rules_action]}.` : ''}`;
-  }
-  return `Decided by the built-in rules${check.note ? `, because ${check.note}` : ''}.`;
+  if (product.decided_by === 'agent') return 'Decided by your agent.';
+  return `Decided by the built-in rules${check.decided_by === 'rules' && check.note ? `, because ${check.note}` : ''}.`;
+}
+
+/** The agent's own path to this decision. Conversations are open right away, the rest on request. */
+function howItGotHere(product) {
+  const talked = product.steps.some((step) => step.kind === 'owner');
+  return h(
+    'details',
+    { class: 'trail', open: talked },
+    h('summary', {}, `How the agent got here: ${plural(product.steps.length, 'step')}`),
+    stepList(product.steps).list,
+  );
+}
+
+function questions(product) {
+  if (product.action === 'reorder') return [`Why ${number(product.facts.order.quantity)}?`, 'I think this jump in sales is a one-off.', 'Can this wait until tomorrow?'];
+  if (product.action === 'lower_price') return ['What if we keep the price?', 'How long do their sales usually last?'];
+  return ['Why not act today?', 'What would change your mind?'];
 }
 
 // --- Charts ---------------------------------------------------------------------------------------
@@ -217,11 +239,11 @@ function signable(paper, onDecided) {
   const sheet = paper.kind === 'order' ? orderForm(paper) : priceTag(paper);
   const path = paper.kind === 'order' ? 'orders' : 'price-changes';
   const error = h('p', { class: 'sign-error', role: 'alert' });
-  const decide = async (verdict) => {
+  const decide = async (verdict, reason = '') => {
     buttons.forEach((button) => (button.disabled = true));
     error.textContent = '';
     try {
-      await api(`${path}/${paper.id}/${verdict}`, 'POST');
+      await api(`${path}/${paper.id}/${verdict}`, 'POST', { reason });
     } catch (problem) {
       if (problem.status === 404 || problem.status === 409) return onDecided(paper, null, problem.message);
       error.textContent = problem.message;
@@ -237,9 +259,25 @@ function signable(paper, onDecided) {
       { class: 'button primary', type: 'button', onclick: () => decide('approve') },
       paper.kind === 'order' ? 'Approve order' : 'Approve price',
     ),
-    h('button', { class: 'button', type: 'button', onclick: () => decide('reject') }, 'Reject'),
+    h('button', { class: 'button', type: 'button', onclick: () => askWhy() }, 'Reject'),
   ];
-  return [sheet, h('div', { class: 'sign-buttons' }, buttons), error];
+  const row = h('div', { class: 'sign-buttons' }, buttons);
+  // Saying why is optional, but the agent remembers it for next time.
+  const askWhy = () => {
+    const why = h('input', { type: 'text', maxlength: 300, id: 'why', placeholder: 'Optional, for example: it was a one-off' });
+    const no = h('button', { class: 'button danger', type: 'submit' }, paper.kind === 'order' ? 'Reject order' : 'Reject price');
+    const back = h('button', { class: 'button', type: 'button', onclick: () => form.replaceWith(row) }, 'Back');
+    const form = h(
+      'form',
+      { class: 'why', onsubmit: (event) => { event.preventDefault(); no.disabled = back.disabled = true; decide('reject', why.value); } },
+      h('label', { for: 'why' }, 'Why not? Your agent will remember.'),
+      why,
+      h('div', { class: 'sign-buttons' }, no, back),
+    );
+    row.replaceWith(form);
+    why.focus();
+  };
+  return [sheet, row, error];
 }
 
 export function orderForm(order) {

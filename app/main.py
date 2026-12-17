@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from . import approvals, checks, config, db, snapshots, views
 
@@ -65,14 +66,16 @@ async def security_headers(request: Request, call_next):
 
 
 @app.get("/api/progress")
-def get_progress() -> dict:
-    return vars(checks.progress)
+def get_progress(after: int = 0) -> dict:
+    """What is running, and the agent's steps after the ones the dashboard already has."""
+    now = checks.progress
+    return {"running": now.running, "stage": now.stage, "error": now.error, "steps": now.steps[max(after, 0) :]}
 
 
 @app.get("/api/dashboard")
 def get_dashboard() -> dict:
     if not db.is_ready():  # the store is being set up for the first time
-        return {"check": None, "progress": vars(checks.progress)}
+        return {"check": None, "progress": get_progress()}
     with db.reading() as conn:
         return views.dashboard(conn)
 
@@ -92,6 +95,12 @@ def get_product(product_id: int) -> dict:
     return product
 
 
+@app.get("/api/agent")
+def get_agent() -> dict:
+    with db.reading() as conn:
+        return views.agent_log(conn)
+
+
 @app.get("/api/history")
 def get_history() -> dict:
     with db.reading() as conn:
@@ -101,26 +110,53 @@ def get_history() -> dict:
 # --- Deciding -------------------------------------------------------------------------------------
 
 
+class Reason(BaseModel):
+    reason: str = Field("", max_length=300)
+
+
 @app.post("/api/orders/{order_id}/{verdict}", status_code=204)
-def decide_order(order_id: int, verdict: str) -> None:
-    _decide(approvals.decide_order, order_id, verdict)
+def decide_order(order_id: int, verdict: str, why: Reason | None = None) -> None:
+    _decide(approvals.decide_order, order_id, verdict, why)
 
 
 @app.post("/api/price-changes/{change_id}/{verdict}", status_code=204)
-def decide_price(change_id: int, verdict: str) -> None:
-    _decide(approvals.decide_price, change_id, verdict)
+def decide_price(change_id: int, verdict: str, why: Reason | None = None) -> None:
+    _decide(approvals.decide_price, change_id, verdict, why)
 
 
-def _decide(action, row_id: int, verdict: str) -> None:
+def _decide(action, row_id: int, verdict: str, why: Reason | None) -> None:
     if verdict not in ("approve", "reject"):
         raise HTTPException(404, "Choose approve or reject.")
     try:
         with db.writing() as conn:
-            action(conn, row_id, verdict == "approve")
+            action(conn, row_id, verdict == "approve", why.reason if why else "")
     except KeyError:
         raise HTTPException(404, "A newer check has replaced this suggestion.") from None
     except approvals.AlreadyHandled as handled:
         raise HTTPException(409, f"This was already {handled}.") from None
+
+
+# --- Talking to the agent -------------------------------------------------------------------------
+
+
+class Message(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    product_id: int | None = None
+
+
+@app.post("/api/agent/messages", status_code=202)
+def talk_to_agent(message: Message) -> None:
+    with db.reading() as conn:
+        check = conn.execute("SELECT conversation FROM checks ORDER BY id DESC LIMIT 1").fetchone()
+    if not check or not check["conversation"]:
+        raise HTTPException(409, "The agent did not do this check, so it has nothing to say about it.")
+    _start(lambda: checks.ask(message.text.strip(), message.product_id))
+
+
+@app.delete("/api/notes/{note_id}", status_code=204)
+def forget(note_id: int) -> None:
+    with db.writing() as conn:
+        conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
 
 
 # --- Running --------------------------------------------------------------------------------------

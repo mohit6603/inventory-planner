@@ -5,17 +5,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from app import checks, claude, config, db, simulator
+from app import agent, checks, config, db, simulator
 
 TODAY = date(2026, 12, 17)
 
 
 @pytest.fixture(autouse=True)
-def no_claude(monkeypatch):
-    """Tests never call the real API, whatever credentials this machine has."""
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(claude, "is_connected", lambda: False)
+def no_real_ai(monkeypatch):
+    """Tests never call a real AI service, whatever keys this machine has."""
+    monkeypatch.setattr(config, "AGENT_API_KEY", "")
 
 
 @pytest.fixture
@@ -38,31 +36,53 @@ def change(sql, *args):
         conn.execute(sql, args)
 
 
-class FakeClaude:
-    """A stand-in for the Claude API that streams answers in the same format, so the real SDK code runs."""
+class FakeModel:
+    """A stand-in for the AI service. It speaks the same format over HTTP, so the real client code runs.
+
+    `plan(messages)` plays the model: it returns text, or a list of (tool, arguments) to use next.
+    """
 
     def __init__(self):
         self.requests = []
-        self.answer = lambda products: {"decisions": [], "summary": ""}
-        self.status = 200
-        self.stop_reason = "end_turn"
+        self.plan = lambda messages: "Nothing to add."
+        self.broken = {}  # {model: (status, body)}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                fake.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
-                if fake.status != 200:
-                    error = {"type": "error", "error": {"type": "api_error", "message": "stand-in error"}}
-                    return self._send(fake.status, "application/json", json.dumps(error).encode())
-                products = json.loads(body["messages"][0]["content"])["products"]
-                events = fake._events(json.dumps(fake.answer(products)))
-                stream = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
-                return self._send(200, "text/event-stream", stream.encode())
+                fake.requests.append(body)
+                if body["model"] in fake.broken:
+                    return self._send(*fake.broken[body["model"]])
+                move = fake.plan(body["messages"])
+                message = {"role": "assistant", "content": move if isinstance(move, str) else None}
+                if not isinstance(move, str):
+                    message["tool_calls"] = [
+                        {
+                            "id": f"call_{len(fake.requests)}_{i}",
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": args if isinstance(args, str) else json.dumps(args),
+                            },
+                            "extra_content": {"google": {"thought_signature": f"signed by {body['model']}"}},
+                        }
+                        for i, (name, args) in enumerate(move)
+                    ]
+                choice = {"index": 0, "message": message, "finish_reason": "stop"}
+                reply = {
+                    "id": "1",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": body["model"],
+                    "choices": [choice],
+                }
+                return self._send(200, reply)
 
-            def _send(self, status, kind, data):
+            def _send(self, status, body):
+                data = json.dumps(body).encode()
                 self.send_response(status)
-                self.send_header("Content-Type", kind)
+                self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -71,35 +91,16 @@ class FakeClaude:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def _events(self, text):
-        usage = {"input_tokens": 900, "output_tokens": 1}
-        message = {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": []}
-        yield {
-            "type": "message_start",
-            "message": message | {"stop_reason": None, "stop_sequence": None, "usage": usage},
-        }
-        thinking = {"type": "thinking", "thinking": "", "signature": ""}
-        yield {"type": "content_block_start", "index": 0, "content_block": thinking}
-        yield {"type": "content_block_stop", "index": 0}
-        if self.stop_reason != "refusal":
-            yield {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}
-            for i in range(0, len(text), 40):
-                delta = {"type": "text_delta", "text": text[i : i + 40]}
-                yield {"type": "content_block_delta", "index": 1, "delta": delta}
-            yield {"type": "content_block_stop", "index": 1}
-        delta = {"stop_reason": self.stop_reason, "stop_sequence": None}
-        yield {"type": "message_delta", "delta": delta, "usage": {"output_tokens": 400}}
-        yield {"type": "message_stop"}
 
 
 @pytest.fixture
-def fake_claude(monkeypatch):
-    fake = FakeClaude()
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", fake.url)
-    monkeypatch.setattr(claude, "is_connected", lambda: True)
+def model(monkeypatch):
+    fake = FakeModel()
+    monkeypatch.setattr(config, "AGENT_API_KEY", "test-key")
+    monkeypatch.setattr(config, "AGENT_BASE_URL", f"http://127.0.0.1:{fake.server.server_port}/")
+    monkeypatch.setattr(config, "AGENT_MODELS", ["best", "backup"])
+    monkeypatch.setattr(agent.time, "sleep", lambda seconds: None)
+    agent._rests_until.clear()
     yield fake
     fake.server.shutdown()

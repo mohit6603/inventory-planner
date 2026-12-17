@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from conftest import TODAY, change, query
 
-from app import approvals, checks, claude, db, simulator
+from app import agent, approvals, checks, config, db, simulator
 
 
 def pending(table="purchase_orders"):
@@ -75,23 +75,28 @@ def test_a_rejected_order_stays_away_for_three_days_then_returns(store):
     checks.check()
     order = pending()[0]
     decide("order", order["id"], approve=False)
+
+    def considered():
+        latest = "SELECT rules_action FROM decisions WHERE product_id = ? ORDER BY check_id DESC LIMIT 1"
+        return query(latest, order["product_id"])[0]["rules_action"] == "reorder"
+
     for _ in range(2):
         checks.next_day()
-        assert order["product_id"] not in [o["product_id"] for o in pending()]
+        assert not considered()
     checks.next_day()
-    assert order["product_id"] in [o["product_id"] for o in pending()]
+    assert considered()  # whether there is money for it that day is another matter
 
 
 def test_a_decision_made_while_a_check_runs_is_respected(store, monkeypatch):
     checks.check()
     order = pending()[0]
-    real = checks._decide
+    real = checks._let_agent_decide
 
-    def slow(flagged, today):
-        decide("order", order["id"])  # a person clicks Approve while Claude is still thinking
-        return real(flagged, today)
+    def slow(*args):
+        decide("order", order["id"])  # a person clicks Approve while the agent is still thinking
+        return real(*args)
 
-    monkeypatch.setattr(checks, "_decide", slow)
+    monkeypatch.setattr(checks, "_let_agent_decide", slow)
     checks.check()
     assert order["product_id"] not in [o["product_id"] for o in pending()]
     assert query("SELECT status FROM purchase_orders WHERE id = ?", order["id"])[0]["status"] == "approved"
@@ -144,20 +149,37 @@ def test_the_daily_check_runs_once_a_day_even_after_a_long_sleep(store):
     assert query("SELECT value FROM meta WHERE key = 'today'")[0]["value"] == (TODAY + timedelta(days=1)).isoformat()
 
 
-def test_starting_over_keeps_the_count_of_claude_calls(store, monkeypatch):
+def test_starting_over_keeps_the_count_of_agent_runs(store):
     today = datetime.now(UTC).date().isoformat()
-    change("INSERT INTO meta VALUES ('claude_calls', ?)", f"{today}|7")
+    change("INSERT INTO meta VALUES ('agent_runs', ?)", f"{today}|7")
     checks.open_fresh_store()
-    assert query("SELECT value FROM meta WHERE key = 'claude_calls'")[0]["value"] == f"{today}|7"
+    assert query("SELECT value FROM meta WHERE key = 'agent_runs'")[0]["value"] == f"{today}|7"
     assert query("SELECT value FROM meta WHERE key = 'today'")[0]["value"] == today
 
 
-def test_the_spending_guard_stops_at_the_limit(store, monkeypatch):
-    monkeypatch.setattr(checks, "CLAUDE_CHECKS_PER_DAY", 2)
-    checks._count_claude_call()
-    checks._count_claude_call()
-    with pytest.raises(claude.Unavailable, match="limit of 2"):
-        checks._count_claude_call()
+def test_the_daily_limit_on_runs_holds(store, monkeypatch):
+    monkeypatch.setattr(config, "AGENT_RUNS_PER_DAY", 2)
+    checks._count_run()
+    checks._count_run()
+    with pytest.raises(agent.Unavailable, match="limit of 2"):
+        checks._count_run()
+
+
+def test_orders_never_add_up_to_more_than_the_buying_limit(store):
+    checks.check()
+    assert 0 < sum(o["quantity"] * o["unit_cost_cents"] for o in pending()) <= config.BUYING_LIMIT_CENTS
+    waiting = query("SELECT * FROM decisions WHERE headline LIKE 'Wait with this order%'")
+    assert waiting and all(d["action"] == "do_nothing" for d in waiting)
+
+
+def test_money_approved_today_counts_towards_the_limit(store):
+    checks.check()
+    for order in pending():
+        decide("order", order["id"])
+    spent = sum(o["quantity"] * o["unit_cost_cents"] for o in query("SELECT * FROM purchase_orders WHERE decision_id"))
+    checks.check()
+    again = sum(o["quantity"] * o["unit_cost_cents"] for o in pending())
+    assert spent + again <= config.BUYING_LIMIT_CENTS
 
 
 def test_a_month_of_approving_everything_keeps_the_shelves_full(store):

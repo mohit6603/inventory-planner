@@ -1,6 +1,6 @@
 """The built-in decision rules, and plain-English reasons for them.
 
-They decide whenever Claude is not available, and they are the yardstick Claude's choices are compared with.
+They decide whenever the agent is not available, and whatever it leaves open. They always take the recommended order.
 """
 
 from dataclasses import dataclass
@@ -27,6 +27,18 @@ def choose(a: Assessment) -> str:
     if a.price_match and a.price_match.gain_cents > 0:
         return "lower_price"
     return "do_nothing"
+
+
+def decide_all(assessments: list[Assessment], left_to_spend: int) -> list[Decision]:
+    """Decide on every product. When money is short, the orders that cannot wait until tomorrow go first."""
+    decisions = {}
+    orders = [a for a in assessments if choose(a) == "reorder"]
+    for a in sorted(orders, key=lambda a: (-a.order.waiting_cents, -a.order.worth_cents)):
+        if a.order.total_cents <= left_to_spend:
+            left_to_spend -= a.order.total_cents
+        else:
+            decisions[a.product_id] = Decision(a.product_id, "do_nothing", *_why_wait(a))
+    return [decisions.get(a.product_id) or decide(a) for a in assessments]
 
 
 def decide(a: Assessment) -> Decision:
@@ -82,6 +94,25 @@ def _why_reorder(a: Assessment):
     if a.undercut:
         text += f" {a.undercut.competitor} is cheaper, but a lower price now would only empty the shelf sooner."
     return headline, text, _forecast_warning(a)
+
+
+def _why_wait(a: Assessment):
+    headline = "Wait with this order: today's buying limit is used up"
+    text = (
+        f"An order of {a.order.quantity} would cost {estimate(a.order.total_cents)}. Today's limit went to products "
+        f"where waiting costs you more. You have {a.stock} left, and it will come up again tomorrow."
+    )
+    return headline, text, cost_of_waiting(a)
+
+
+def cost_of_waiting(a: Assessment) -> str | None:
+    """The plain fact about putting an order off, so nobody has to take the agent's word for it."""
+    if not a.order or a.order.waiting_cents < 100:
+        return None
+    return (
+        f"It should sell out around {day(a.runs_out_on)} and a delivery takes {a.lead_days} days, so waiting until "
+        f"tomorrow costs about {estimate(a.order.waiting_cents)} in lost profit."
+    )
 
 
 def _why_lower_price(a: Assessment):

@@ -2,77 +2,89 @@
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
-  <img src="docs/images/banner-light.png" alt="Inventory Planner. Watches stock and rival prices, forecasts demand, and drafts the order. You approve." width="100%">
+  <img src="docs/images/banner-light.png" alt="Inventory Planner. An AI agent that checks the stock, investigates, and drafts the order. You approve." width="100%">
 </picture></p>
 
-![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?style=flat-square&logo=fastapi&logoColor=white) ![NumPy](https://img.shields.io/badge/NumPy-forecasting-013243?style=flat-square&logo=numpy&logoColor=white) ![Claude](https://img.shields.io/badge/Claude-decisions-D97757?style=flat-square&logo=claude&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-storage-003B57?style=flat-square&logo=sqlite&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-no_framework-F7DF1E?style=flat-square&logo=javascript&logoColor=black) ![Docker](https://img.shields.io/badge/Docker-image-2496ED?style=flat-square&logo=docker&logoColor=white) ![Azure](https://img.shields.io/badge/Azure-Container_Apps-0078D4?style=flat-square)
+![AI agent](https://img.shields.io/badge/AI_agent-tools_and_memory-FFD43B?style=flat-square) ![Gemini](https://img.shields.io/badge/Gemini-free_tier-4285F4?style=flat-square&logo=googlegemini&logoColor=white) ![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?style=flat-square&logo=fastapi&logoColor=white) ![NumPy](https://img.shields.io/badge/NumPy-forecasting-013243?style=flat-square&logo=numpy&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-storage-003B57?style=flat-square&logo=sqlite&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-no_framework-F7DF1E?style=flat-square&logo=javascript&logoColor=black) ![Docker](https://img.shields.io/badge/Docker-image-2496ED?style=flat-square&logo=docker&logoColor=white) ![Azure](https://img.shields.io/badge/Azure-Container_Apps-0078D4?style=flat-square)
 
 ### [🚀 Open the live demo](https://inventory-planner.whitebeach-77a88ac6.centralindia.azurecontainerapps.io)
 
-[What it does](#-what-it-does) · [How it works](#-how-it-works) · [How good is it?](#-how-good-is-it) · [Run it](#-run-it) · [Azure](#-put-it-on-azure)
+[What makes it an agent](#-what-makes-it-an-agent) · [How it works](#-how-it-works) · [How good is it?](#-how-good-is-it) · [Run it](#-run-it) · [Azure](#-put-it-on-azure)
 
 </div>
 
-An automated store manager. It watches stock and competitor prices, uses forecasting math to predict demand, and drafts purchase orders for a person to approve before the store runs out.
+An AI agent that runs purchasing for an online store with 100 products. Every morning it decides for itself what to investigate, tests its ideas, and leaves the owner a short list of orders and price changes to approve. You can argue with it: it looks again and changes its mind.
 
-![Approving an order and a price cut, then moving the store to the next day](docs/images/demo.gif)
+![A real run: the agent works through the store, the owner says a jump in sales was a one-off, and the agent cuts its order from 890 to 540](docs/images/demo.gif)
 
-## ✨ What it does
+<sub>A real run on a free model. Only the waiting time is cut out.</sub>
+
+## 🤖 What makes it an agent
 
 <p><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.png">
-  <img src="docs/images/how-it-works-light.png" alt="Five steps that repeat every day: check stock, sales and rival prices for 100 products; forecast two weeks of sales; decide whether to do nothing, lower the price or order more; draft the purchase order or price tag; and wait for you to approve." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-dark.png">
+  <img src="docs/images/agent-light.png" alt="Every morning the agent asks itself what it needs to know or do next, picks one of its tools, reads the answer, and repeats until it decides it is done. Rules in code check every suggestion, and a refusal makes it rethink. Then you approve, reject, or talk to it, and what you say becomes its memory." width="100%">
 </picture></p>
+
+- 🧭 **It chooses its own steps.** Nothing in the code says which product to look at next or when to stop. Two mornings rarely take the same path.
+- 🧰 **It uses tools.** Nine of them: scan the store, inspect a product, read its history, test a plan, suggest an order or a price, decide on no change, take a note, finish.
+- 🧪 **It tests before it suggests.** "What if demand turns out 30% lower?" is a tool call, not a guess.
+- 🚧 **It adapts.** When a rule refuses something, it gets the reason and changes its plan. With $20,000 a day to spend and $27,000 of orders wanted, it has to choose.
+- 💬 **It listens.** Tell it "that jump was a one-off" and it investigates again and revises the order.
+- 🧠 **It remembers.** Why you rejected something is in its notes the next morning. You can see its notes and delete them.
+- 👀 **It shows its work.** Every step is on the dashboard, with what the tool answered.
 
 The store is simulated, so the demo always has something to react to. **Next day** lets shoppers buy, competitors change prices and deliveries arrive.
 
 ## 📸 A look inside
 
-| 🏷️ A price match, with the evidence | 📦 All 100 products at a glance |
+| 🤖 Everything the agent did | 🏷️ A price match, with the evidence |
 |---|---|
-| ![A price cut suggestion showing the competitor's price drop and the sales it cost](docs/images/price-cut.png) | ![A table of every product with stock, forecast, prices and status](docs/images/products.png) |
+| ![The agent page with its steps, a box to talk to it and its notes](docs/images/agent-page.png) | ![A price cut suggestion showing the competitor's price drop and the sales it cost](docs/images/price-cut.png) |
 | 🌙 **Dark mode** | 📱 **On a phone** |
 | ![The approvals page in dark mode](docs/images/dark.png) | ![Three phone screens: the list, an order and a price tag](docs/images/phones.png) |
 
-## 🧠 How it works
+## ⚡ How it works
 
-```mermaid
-flowchart LR
-    S["🏪 <b>simulator.py</b><br>the outside world"] --> D[("🗄️ SQLite<br>sales, stock, prices")]
-    D --> P["📐 <b>forecast.py</b>, <b>planner.py</b><br>work out the options"]
-    P --> C{"🧠 <b>claude.py</b> or <b>rules.py</b><br>picks one, says why"}
-    C --> L["📋 Approval list"]
-    L -- "you click Approve" --> A["✅ <b>approvals.py</b><br>places the order,<br>changes the price"]
-    A --> D
+The loop is about forty lines in `app/agent.py`, without an agent framework:
+
 ```
+ask the model what to do next
+if it wants tools: run them, hand back the answers, ask again
+if it does not: it is finished
+```
+
+**The tools** (`toolbox.py`) are where the safety is. The model can ask for anything, but the code decides what is allowed:
+
+| The agent wants to... | The code insists on |
+|---|---|
+| order | staying within the day's buying limit, at least a week and at most 45 days of sales |
+| place a big order, or one on a shaky forecast | testing it against weaker demand first |
+| lower a price | keeping a 20% margin, earning more than today's price would, and not starting a price war |
+| quote a number | a tool having said it. Invented numbers are sent back |
+| say a delivery is in time | the delivery really being in time |
+| finish | a decision on every product, and a second look when something urgent goes short |
 
 **The forecast** (`forecast.py`) multiplies three things:
 
 > sales on a day = how much it sells on a typical day × how that weekday differs × how much is lost to a cheaper competitor
 
-It walks through 18 weeks of sales, predicts each day before looking at it, and adjusts by how wrong it was.
+It learns from 18 weeks of sales, skips days when the product was sold out, and reports how wrong it has been lately. The agent sees that too, and is told to trust it less where it missed.
 
-**When to order:** when stock, plus what is already on the way, falls to the sales expected before a new delivery could arrive, plus a safety margin for busier days (`1.65 × the typical error`, meant to cover about 95% of cases).
-
-**How much:** enough to last until two weeks after the delivery, rounded up to full packs.
-
-**When to match a price:** only if it should earn more over two weeks than holding, and never below a 20% margin. The estimate comes from the store's own history: how far sales fell in past undercuts.
-
-**The AI's part:** the code works out the options and Claude picks one and explains it. The answer format has no field for a quantity or a price, so it cannot invent one. Only products that need attention are sent, usually 8 to 15 of the 100.
+**If the AI is not available**, built-in rules make the decisions and the dashboard says so. The demo never breaks because a free service is busy.
 
 ## 💡 Design choices
 
-- 🧮 **Why not let the AI do the arithmetic?** A wrong number here costs real money, and arithmetic can be tested. Judging a trade-off and explaining it in plain words is what the model is good at.
-- 🛟 **What if the AI is down, refuses, or picks something that was not offered?** The rules take over, for that product or for the whole check, and the dashboard says so.
-- 🚫 **Sold-out days are ignored.** Zero sales with an empty shelf does not mean nobody wanted it. Learning from those days would make the store under-order exactly its most popular products.
-- 👀 **The forecast knows about competitor prices.** Without that, a competitor's sale looks like the product going out of fashion.
-- ⏳ **Running low beats being undercut.** Cutting the price of something about to sell out only empties the shelf sooner.
+- 🧮 **The agent does not do arithmetic.** Tools do, and arithmetic can be tested. The agent decides what to calculate and what to make of it.
+- 🔒 **Safety does not depend on the prompt.** The prompt asks nicely, the code makes sure. In testing, a small model tried to suggest a price cut that lost money and to order 6 units just to tick a box. Both became rules.
+- 🆓 **Free models are used in turns.** Each has its own daily allowance and is sometimes overloaded, so the agent moves on to the next and remembers who needs a rest.
+- 🗣️ **Its words must match what happened.** If it says it changed an order but the tool refused, it is told, and has to correct itself.
 - 🔁 **Price matches are temporary.** The regular price returns once nobody is cheaper. Otherwise prices could only ever go down.
-- 🤔 **It admits doubt.** Every product shows what the forecast would have said two weeks ago next to what really sold, with a warning when the two are far apart.
+- ✋ **It cannot act alone.** There is no tool for ordering or changing a price. Only the owner's click does that.
 
 ## 📊 How good is it?
 
-From `evaluate.py`, on ten simulated stores that were not used for tuning:
+**The arithmetic**, from `evaluate.py`, on ten simulated stores that were not used for tuning:
 
 | Forecast for the next two weeks | |
 |---|---|
@@ -80,35 +92,51 @@ From `evaluate.py`, on ten simulated stores that were not used for tuning:
 | Average error of assuming the last two weeks repeat | 20.6% |
 | How often the truth lands in the "most likely" range (aim: 80%) | 80.7% |
 
-| 60 days, every suggestion approved | Sales lost | Sold out | Money in stock |
+| 60 days, every suggestion of the built-in rules approved | Sales lost | Sold out | Money in stock |
 |---|---|---|---|
-| With the planner | 0.5% | 0.6% | $140,670 |
+| With the planner | 0.5% | 0.6% | $140,446 |
 | The simulated previous manager | 1.6% | 1.8% | $186,144 |
 
-The planner and the simulated world were built together, so this shows the method works as designed. It does not predict results for a real shop.
+**The agent**, from a handful of runs by hand: it stays within the limit, puts urgent products first, and sometimes finds a better fit than the rules, such as ordering one pack less so that everything urgent fits. On the plain sums the rules do about as well. What it adds is judgment in words: finding out why a forecast missed, explaining itself, and changing its mind when you know something it does not. Small free models still write clumsily at times.
+
+The planner and the simulated world were built together, so none of this predicts results for a real shop.
 
 ## 🚀 Run it
 
-You need [uv](https://docs.astral.sh/uv/).
+You need [uv](https://docs.astral.sh/uv/) and a free Gemini key from [Google AI Studio](https://aistudio.google.com/api-keys).
 
 ```bash
-uv run uvicorn app.main:app --port 8000
+read -rs K && echo "AGENT_API_KEY=$K" > .env     # paste the key, press Enter
+uv run --env-file .env uvicorn app.main:app --port 8000
 ```
 
-Open http://localhost:8000. It works without any account or key: built-in rules make the decisions.
-
-**To have Claude decide and write the explanations**, sign in with `ant auth login` ([Anthropic's CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) or set `ANTHROPIC_API_KEY`, then start the app again. The dashboard always says who made each decision.
+Open http://localhost:8000. A check takes from half a minute to a few minutes, depending on how busy the free models are. Without a key everything works too, with the built-in rules.
 
 ```bash
-uv run pytest              # tests
-uv run python evaluate.py  # how good the forecast and the decisions are
+uv run pytest              # tests, with a scripted stand-in for the AI
+uv run python evaluate.py  # the numbers above
 ```
+
+Google may use what is sent to its free tier to improve its products. That is fine for a made-up store, not for a real one.
+
+<details>
+<summary>Use another AI service</summary>
+
+Any service that speaks the OpenAI chat format and can call tools works. Set three variables, for example for a model on your own computer through [Ollama](https://ollama.com):
+
+```bash
+AGENT_BASE_URL=http://localhost:11434/v1/  AGENT_API_KEY=ollama  AGENT_MODELS=name-of-a-model  AGENT_TIMEOUT=180
+```
+
+Start Ollama with `OLLAMA_CONTEXT_LENGTH=16384`. The connection is tested, but the 3-billion-parameter `llama3.2` was too weak for this job, so use a larger model.
+
+</details>
 
 ## 🔷 Put it on Azure
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/azure-dark.png">
-  <img src="docs/images/azure-light.png" alt="The browser talks to Azure Container Apps, which runs the app. The app saves its database to a storage account after each change and restores it on start. Its image comes from a container registry. A managed identity signs the app in to both. The app can call the Claude API to decide and explain." width="100%">
+  <img src="docs/images/azure-light.png" alt="The browser talks to Azure Container Apps, which runs the app. The app saves its database to a storage account after each change and restores it on start. Its image comes from a container registry. A managed identity signs the app in to both. The app asks Google Gemini what to do next." width="100%">
 </picture></p>
 
 Sign in with `az login`, start Docker, then:
@@ -117,12 +145,7 @@ Sign in with `az login`, start Docker, then:
 ./deploy/deploy.sh
 ```
 
-It creates one resource group, `inventory-planner`, and prints the address of the app. Run it again to update. To use Claude there, give it a key once; it is kept as a secret in Azure and reused on later runs:
-
-```bash
-read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY  # paste the key, press Enter
-./deploy/deploy.sh
-```
+It creates one resource group, `inventory-planner`, and prints the address of the app. Run it again to update. The key from your `.env` file becomes a secret in Azure.
 
 | What | Why | Cost |
 |---|---|---|
@@ -130,17 +153,17 @@ read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY  # paste the key, press E
 | Container Registry (Basic) | holds the app's image, privately | about $5 a month |
 | Storage account | keeps a copy of the database, so approvals survive a restart | a few cents |
 | Managed identity | lets the app sign in to both without passwords | free |
+| Google Gemini | the agent's model | free, with a daily allowance |
 
 On an Azure free trial, the app stops when the trial ends (after 30 days, or when the credit is used up) unless you upgrade the subscription.
 
 Remove everything with `az group delete --name inventory-planner`.
 
-Claude is billed separately by Anthropic. One check sends about 4,000 tokens and gets a few thousand back, so expect around 10 cents with Claude Opus 5.5 (an estimate, check your first bill). The app stops at 20 Claude checks a day (`CLAUDE_CHECKS_PER_DAY`) because anyone with the link can press the button.
-
 ## 🛒 Before using it for a real store
 
 - 🔌 **Connect real data.** Replace `simulator.py` with something that fills the same tables from your shop platform and a price-tracking service. Nothing else reads from the simulator.
-- 🔐 **Add a login.** Right now anyone with the link can approve.
+- 🔐 **Add a login.** Right now anyone with the link can approve, and talk to the agent.
+- 💳 **Use a paid AI plan,** so your data stays private and the model is always there.
 - 📧 **Send the orders.** Approving marks an order as placed and gives you a form to print or email. It does not contact the supplier.
 - 🐘 **Move to a shared database** such as PostgreSQL if more than one copy of the app should run.
 
@@ -148,15 +171,16 @@ Claude is billed separately by Anthropic. One check sends about 4,000 tokens and
 
 | Variable | Default | |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | turns Claude on |
-| `PLANNER_MODEL` | `claude-opus-5-5` | which Claude model decides |
-| `PLANNER_EFFORT` | `medium` | how long it thinks: `low`, `medium`, `high` |
-| `CLAUDE_CHECKS_PER_DAY` | `20` | spending guard |
+| `AGENT_API_KEY` | none | turns the agent on |
+| `AGENT_MODELS` | four free Gemini models | which models to use, in order of preference |
+| `AGENT_BASE_URL` | Google Gemini | the AI service |
+| `AGENT_TIMEOUT` | `25` | seconds to wait for one answer before trying the next model |
+| `AGENT_RUNS_PER_DAY` | `30` | so one visitor cannot use up the free allowance |
 | `DAILY_CHECK` | `on` | run one check automatically per day |
 | `DATA_DIR` | `data/` | where the database lives |
 | `STORAGE_ACCOUNT_URL` | none | Azure Blob Storage for the saved copy, set by the deploy script |
 
-The business rules (two weeks of cover, 20% margin, 5% price gap and so on) are at the top of `app/config.py`.
+The business rules (buying limit, margin, two weeks of cover and so on) are at the top of `app/config.py`.
 
 ---
 

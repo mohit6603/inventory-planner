@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Puts the app on Azure, or updates it if it is already there. Safe to run again.
 #
-#   ./deploy/deploy.sh                            the built-in rules decide
-#   ANTHROPIC_API_KEY=... ./deploy/deploy.sh      Claude decides; the key is remembered for next time
+#   ./deploy/deploy.sh
+#
+# The agent's key comes from AGENT_API_KEY or from the .env file. Azure keeps it as a secret and reuses it next time.
+# Without a key the built-in rules decide.
 #
 # Needs: az (signed in with `az login`) and Docker running.
 set -euo pipefail
@@ -11,6 +13,10 @@ cd "$(dirname "$0")/.."
 GROUP=${GROUP:-inventory-planner}
 LOCATION=${LOCATION:-centralindia}
 APP=inventory-planner
+
+if [ -z "${AGENT_API_KEY:-}" ] && [ -f .env ]; then
+  AGENT_API_KEY=$(sed -n 's/^AGENT_API_KEY=//p' .env)
+fi
 
 az account show >/dev/null || { echo "Sign in first: az login"; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Start Docker first."; exit 1; }
@@ -38,12 +44,12 @@ done
 
 # Keep what is already running: the key from last time, and the current image while the new one is built.
 if az containerapp show --resource-group "$GROUP" --name "$APP" >/dev/null 2>&1; then
-  ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-$(az containerapp secret show --resource-group "$GROUP" --name "$APP" \
-    --secret-name anthropic-api-key --query value --output tsv 2>/dev/null || true)}
+  AGENT_API_KEY=${AGENT_API_KEY:-$(az containerapp secret show --resource-group "$GROUP" --name "$APP" \
+    --secret-name agent-api-key --query value --output tsv 2>/dev/null || true)}
   IMAGE=$(az containerapp show --resource-group "$GROUP" --name "$APP" \
     --query "properties.template.containers[0].image" --output tsv)
 fi
-export ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-} IMAGE=${IMAGE:-}
+export AGENT_API_KEY=${AGENT_API_KEY:-} IMAGE=${IMAGE:-}
 
 apply() {
   az deployment group create --resource-group "$GROUP" --name planner --parameters deploy/main.bicepparam \

@@ -4,8 +4,9 @@ import json
 import sqlite3
 from datetime import timedelta
 
-from . import db
+from . import agent, db
 from .checks import progress
+from .config import BUYING_LIMIT_CENTS
 
 CHART_DAYS = 56  # eight weeks of history fit a chart comfortably
 OPEN_ORDER = "SELECT SUM(quantity) FROM purchase_orders WHERE product_id = p.id AND status = 'approved'"
@@ -16,7 +17,8 @@ def dashboard(conn: sqlite3.Connection) -> dict:
     check = conn.execute("SELECT * FROM checks ORDER BY id DESC LIMIT 1").fetchone()
     result = {
         "today": today.isoformat(),
-        "progress": vars(progress),
+        "progress": {"running": progress.running, "stage": progress.stage},
+        "agent_connected": agent.is_connected(),
         "check": None,
     }
     if check is None:  # the very first check is still running
@@ -34,8 +36,17 @@ def dashboard(conn: sqlite3.Connection) -> dict:
         for row in conn.execute("SELECT product_id, facts FROM decisions WHERE check_id = ?", (check["id"],))
     }
     week_ahead = (today + timedelta(days=7)).isoformat()
+    planned = sum(order["total_cents"] for order in orders)
     result |= {
-        "check": {**dict(check), "accuracy": json.loads(check["accuracy"])},
+        "check": {
+            key: check[key] for key in ("id", "day", "products_checked", "decided_by", "model", "note", "summary")
+        }
+        | {
+            "accuracy": json.loads(check["accuracy"]),
+            "steps": conn.execute("SELECT COUNT(*) FROM steps WHERE check_id = ?", (check["id"],)).fetchone()[0],
+            "can_talk": check["conversation"] is not None,
+        },
+        "limit": {"total_cents": BUYING_LIMIT_CENTS, "left_cents": BUYING_LIMIT_CENTS - db.spent_today(conn) - planned},
         "orders": sorted(orders, key=lambda o: -o["worth_cents"]),
         "price_changes": sorted(prices, key=lambda p: -p["worth_cents"]),
         "held": [{key: row[key] for key in ("product_id", "name", "sku", "headline")} for row in held],
@@ -108,7 +119,26 @@ def product(conn: sqlite3.Connection, product_id: int) -> dict | None:
         return None
     result = dict(row) | {"on_order": row["on_order"] or 0, "facts": json.loads(row["facts"] or "null")}
     result["history"] = _history(conn, product_id)
+    result["steps"] = _steps(conn, "product_id = ?", product_id)
     return result
+
+
+def agent_log(conn: sqlite3.Connection) -> dict:
+    """What the agent did in its latest check, and what it remembers."""
+    notes = conn.execute(
+        """SELECT n.id, n.day, n.source, n.text, p.name AS product FROM notes n
+           LEFT JOIN products p ON p.id = n.product_id ORDER BY n.id DESC"""
+    )
+    return {"steps": _steps(conn, "1"), "notes": [dict(row) for row in notes]}
+
+
+def _steps(conn: sqlite3.Connection, where: str, *args) -> list[dict]:
+    rows = conn.execute(
+        f"""SELECT kind, tool, product_id, title, detail FROM steps
+            WHERE check_id = (SELECT MAX(id) FROM checks) AND {where} ORDER BY id""",
+        args,
+    )
+    return [dict(row) for row in rows]
 
 
 def _history(conn: sqlite3.Connection, product_id: int) -> dict:

@@ -56,9 +56,10 @@ CREATE TABLE checks (
     finished_at TEXT NOT NULL,
     products_checked INTEGER NOT NULL,
     products_flagged INTEGER NOT NULL,
-    decided_by TEXT NOT NULL,          -- 'claude' or 'rules'
+    decided_by TEXT NOT NULL,          -- 'agent' or 'rules'
     model TEXT,
-    note TEXT,                         -- why Claude was not used, if it was not
+    conversation TEXT,                 -- JSON: everything said so far, so the owner can keep talking to the agent
+    note TEXT,                         -- why the agent did not decide (everything), if it did not
     summary TEXT NOT NULL,
     accuracy TEXT NOT NULL             -- JSON: how the forecast did on the last two weeks
 );
@@ -104,6 +105,26 @@ CREATE TABLE price_changes (
     ended_day TEXT
 );
 
+-- What the agent did, one row per step, in order. Messages to and from the owner are steps too.
+CREATE TABLE steps (
+    id INTEGER PRIMARY KEY,
+    check_id INTEGER NOT NULL REFERENCES checks (id),
+    kind TEXT NOT NULL CHECK (kind IN ('tool', 'refused', 'agent', 'owner')),
+    tool TEXT,
+    product_id INTEGER REFERENCES products (id),
+    title TEXT NOT NULL,               -- for people: "Tested ordering 600 x Wireless Mouse"
+    detail TEXT                        -- what the tool answered
+);
+
+-- The agent's memory. It reads every note each morning.
+CREATE TABLE notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('owner', 'agent')),
+    product_id INTEGER REFERENCES products (id),
+    text TEXT NOT NULL
+);
+
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
     day TEXT NOT NULL,
@@ -114,6 +135,7 @@ CREATE TABLE events (
 
 CREATE INDEX decisions_by_check ON decisions (check_id, product_id);
 CREATE INDEX events_by_day ON events (day);
+CREATE INDEX steps_by_check ON steps (check_id);
 """
 
 
@@ -194,6 +216,23 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def today(conn: sqlite3.Connection) -> date:
     """The store's calendar, which the demo can move forward faster than the real one."""
     return date.fromisoformat(get_meta(conn, "today"))
+
+
+def add_note(conn: sqlite3.Connection, source: str, text: str, product_id: int | None = None) -> None:
+    conn.execute(
+        "INSERT INTO notes (day, source, product_id, text) VALUES (?, ?, ?, ?)",
+        (today(conn).isoformat(), source, product_id, text),
+    )
+
+
+def spent_today(conn: sqlite3.Connection) -> int:
+    """Cents committed to orders approved today."""
+    row = conn.execute(
+        """SELECT COALESCE(SUM(quantity * unit_cost_cents), 0) AS cents FROM purchase_orders
+           WHERE status IN ('approved', 'received') AND decided_day = ?""",
+        (today(conn).isoformat(),),
+    ).fetchone()
+    return row["cents"]
 
 
 def log(conn: sqlite3.Connection, day: date, kind: str, text: str, product_id: int | None = None) -> None:
