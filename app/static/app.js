@@ -52,8 +52,16 @@ async function showApprovals() {
   }
   main.querySelector('.briefing').replaceChildren(...briefing());
   main.querySelector('.queue').replaceChildren(...queueGroups());
-  main.querySelector('.queue [aria-current]')?.scrollIntoView({ block: 'nearest' });
+  keepInView(main.querySelector('.queue'));
   await openDetail(detail);
+}
+
+/** Scroll the list itself to its selected row, and leave the page where it is. */
+function keepInView(list) {
+  const row = list.querySelector('[aria-current]');
+  if (!row) return;
+  const hidden = row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight;
+  if (hidden) list.scrollTop = row.offsetTop - list.clientHeight / 2;
 }
 
 function briefing() {
