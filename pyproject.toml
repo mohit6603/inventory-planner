@@ -1,0 +1,29 @@
+[project]
+name = "inventory-planner"
+version = "1.0.0"
+description = "Watches stock and competitor prices, forecasts demand, and drafts purchase orders for a human to approve."
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic",
+    "azure-identity",
+    "azure-storage-blob",
+    "fastapi",
+    "numpy",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = ["httpx", "pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

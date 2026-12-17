@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inventory Planner</title>
+    <meta
+      name="description"
+      content="Watches stock and competitor prices, forecasts sales, and drafts purchase orders for you to approve."
+    />
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/static/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <h1>Inventory Planner</h1>
+      <nav class="tabs" aria-label="Pages">
+        <a href="#approvals">Approvals <span id="waiting"></span></a>
+        <a href="#products">Products</a>
+        <a href="#history">History</a>
+      </nav>
+      <p class="clock"><span id="today"></span><small>Simulated store</small></p>
+      <div class="actions">
+        <button class="button" id="run-check" type="button" title="Look at every product again">Run check</button>
+        <button class="button" id="next-day" type="button" title="Let the simulated store trade for a day, then run the morning check">Next day</button>
+      </div>
+    </header>
+    <div id="progress" hidden><span id="stage" role="status"></span><progress id="bar" max="1" aria-label="Check progress"></progress></div>
+    <p id="offline" role="alert" hidden>The server is not answering. Reload the page to try again.</p>
+    <main id="main" tabindex="-1"></main>
+    <footer>
+      <p>
+        A demo with a made-up store. Shoppers, competitors and suppliers are simulated, and no real order is sent.
+        <button class="link" id="start-over" type="button">Start over</button>
+      </p>
+    </footer>
+    <dialog id="sheet" aria-label="Details"></dialog>
+    <dialog id="confirm" class="narrow" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title">Start the demo over?</h2>
+        <p>The store goes back to today with a fresh set of suggestions. Everything approved so far is cleared, for everyone using this link.</p>
+        <div class="sign-buttons">
+          <button class="button primary" value="yes">Start over</button>
+          <button class="button" value="no">Keep going</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <noscript>This dashboard needs JavaScript.</noscript>
+  </body>
+</html>
